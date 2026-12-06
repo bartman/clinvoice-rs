@@ -87,6 +87,7 @@ fn extract_generated_filename(stderr: &str) -> Option<String> {
 #[case("21_generate_txt_backdate_basic")]
 #[case("22_generate_txt_backdate_with_sequence")]
 #[case("23_generate_txt_backdate_different_formats")]
+#[case("24_log_month_2010-11_dash")]
 fn cli_test_case(#[case] test_name: &str) {
     let test_dir_base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("cli");
     let original_test_case_dir = test_dir_base.join(test_name);
