@@ -20,14 +20,19 @@ pub fn last_day_of_month(year: i32, month: u32) -> NaiveDate {
     }
 }
 
+/// Splits a date specifier into its components, accepting '.' or '-' as separators.
+fn split_specifier(spec: &str) -> Vec<&str> {
+    spec.split(['.', '-']).collect()
+}
+
 /// Parses a date specifier string into a `DateRange`.
 ///
 /// Supported specifiers:
 /// - "YYYY": Represents the entire year.
-/// - "YYYY.MM": Represents the entire month within a year.
-/// - "YYYY.MM.DD": Represents a single day.
+/// - "YYYY.MM" / "YYYY-MM": Represents the entire month within a year.
+/// - "YYYY.MM.DD" / "YYYY-MM-DD": Represents a single day.
 pub fn parse_specifier_to_range(spec: &str) -> Result<DateRange, String> {
-    let parts: Vec<&str> = spec.split('.').collect();
+    let parts: Vec<&str> = split_specifier(spec);
     match parts.len() {
         1 => {
             let year: i32 = parts[0].parse().map_err(|_| "Invalid year".to_string())?;
@@ -60,17 +65,32 @@ pub fn parse_specifier_to_range(spec: &str) -> Result<DateRange, String> {
 ///
 /// A date range is specified as "START_SPECIFIER-END_SPECIFIER".
 pub fn parse_date_arg(arg: &str) -> Result<DateRange, String> {
-    if let Some((start_spec, end_spec)) = arg.split_once('-') {
-        let start_range = parse_specifier_to_range(start_spec)?;
-        let end_range = parse_specifier_to_range(end_spec)?;
-        let start = start_range.start;
-        let end = end_range.end;
-        if start > end {
-            return Err("Start date after end date".to_string());
+    // A specifier may itself contain '-' separators (e.g. "2026-07"), so try
+    // parsing the whole argument as a single specifier before treating '-' as
+    // a range separator.
+    if let Ok(range) = parse_specifier_to_range(arg) {
+        return Ok(range);
+    }
+
+    let mut saw_dash = false;
+    for (idx, _) in arg.match_indices('-') {
+        saw_dash = true;
+        let (start_spec, end_spec) = arg.split_at(idx);
+        let end_spec = &end_spec[1..];
+        if let (Ok(start_range), Ok(end_range)) =
+            (parse_specifier_to_range(start_spec), parse_specifier_to_range(end_spec))
+        {
+            if start_range.start > end_range.end {
+                return Err("Start date after end date".to_string());
+            }
+            return Ok(DateRange { start: start_range.start, end: end_range.end });
         }
-        Ok(DateRange { start, end })
+    }
+
+    if saw_dash {
+        Err("Invalid date range".to_string())
     } else {
-        parse_specifier_to_range(arg)
+        Err("Invalid date specifier".to_string())
     }
 }
 
@@ -254,6 +274,20 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_specifier_to_range_dash_separator() {
+        let range = parse_specifier_to_range("2023-03").unwrap();
+        assert_eq!(range.start, NaiveDate::from_ymd_opt(2023, 3, 1).unwrap());
+        assert_eq!(range.end, NaiveDate::from_ymd_opt(2023, 3, 31).unwrap());
+
+        let range = parse_specifier_to_range("2023-02-15").unwrap();
+        assert_eq!(range.start, NaiveDate::from_ymd_opt(2023, 2, 15).unwrap());
+        assert_eq!(range.end, NaiveDate::from_ymd_opt(2023, 2, 15).unwrap());
+
+        assert!(parse_specifier_to_range("2023-13").is_err()); // Invalid month
+        assert!(parse_specifier_to_range("2023-02-30").is_err()); // Invalid day
+    }
+
+    #[test]
     fn test_parse_date_arg_valid() {
         let range = parse_date_arg("2023").unwrap();
         assert_eq!(range.start, NaiveDate::from_ymd_opt(2023, 1, 1).unwrap());
@@ -280,6 +314,30 @@ mod tests {
         let range = parse_date_arg("2023.05").unwrap();
         assert_eq!(range.start, NaiveDate::from_ymd_opt(2023, 5, 1).unwrap());
         assert_eq!(range.end, NaiveDate::from_ymd_opt(2023, 5, 31).unwrap());
+    }
+
+    #[test]
+    fn test_parse_date_arg_dash_separators() {
+        // Single specifier with '-' separator (issue #1)
+        let range = parse_date_arg("2026-07").unwrap();
+        assert_eq!(range.start, NaiveDate::from_ymd_opt(2026, 7, 1).unwrap());
+        assert_eq!(range.end, NaiveDate::from_ymd_opt(2026, 7, 31).unwrap());
+
+        let range = parse_date_arg("2026-07-15").unwrap();
+        assert_eq!(range.start, NaiveDate::from_ymd_opt(2026, 7, 15).unwrap());
+        assert_eq!(range.end, NaiveDate::from_ymd_opt(2026, 7, 15).unwrap());
+
+        // Ranges with '-' separators
+        let range = parse_date_arg("2023-01-2023-03").unwrap();
+        assert_eq!(range.start, NaiveDate::from_ymd_opt(2023, 1, 1).unwrap());
+        assert_eq!(range.end, NaiveDate::from_ymd_opt(2023, 3, 31).unwrap());
+
+        // Mixed separators
+        let range = parse_date_arg("2023.01-2023-03").unwrap();
+        assert_eq!(range.start, NaiveDate::from_ymd_opt(2023, 1, 1).unwrap());
+        assert_eq!(range.end, NaiveDate::from_ymd_opt(2023, 3, 31).unwrap());
+
+        assert!(parse_date_arg("2023-03-2023-01").is_err()); // Start after end
     }
 
     #[test]
